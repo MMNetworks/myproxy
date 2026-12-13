@@ -59,6 +59,7 @@ func IsConnectionClosed(err error) bool {
 		errors.Is(err, syscall.EPROTOTYPE),
 		errors.Is(err, syscall.EPIPE),
 		errors.Is(err, syscall.ERROR_BROKEN_PIPE),
+		errors.Is(err, io.ErrClosedPipe),
 		errors.Is(err, syscall.WSAECONNABORTED):
 		return true
 	default:
