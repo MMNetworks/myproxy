@@ -726,28 +726,19 @@ func _osPrintf(timeStamp string, logBuffer *bufio.Writer, level string, format s
 	message := fmt.Sprintf(format, a...)
 	switch level {
 	case "INFO":
-		switch {
-		case
-			current.logLevel == "DEBUG",
-			current.logLevel == "INFO":
+		switch current.logLevel {
+		case "DEBUG", "INFO":
 			length, err = fmt.Fprintf(logBuffer, "%s INFO: %s", timeStamp, message)
-		default:
 		}
 	case "DEBUG":
-		switch {
-		case
-			current.logLevel == "DEBUG":
+		switch current.logLevel {
+		case "DEBUG":
 			length, err = fmt.Fprintf(logBuffer, "%s DEBUG: %s", timeStamp, message)
-		default:
 		}
 	case "WARNING":
-		switch {
-		case
-			current.logLevel == "DEBUG",
-			current.logLevel == "INFO",
-			current.logLevel == "WARNING":
+		switch current.logLevel {
+		case "DEBUG", "INFO", "WARNING":
 			length, err = fmt.Fprintf(logBuffer, "%s WARNING: %s", timeStamp, message)
-		default:
 		}
 	case "ERROR":
 		length, err = fmt.Fprintf(logBuffer, "%s ERROR: %s", timeStamp, message)

@@ -101,7 +101,6 @@ func doBasicProxyAuth(ctx *httpproxy.Context, req *http.Request, resp *http.Resp
 	proxyUsername := readconfig.Config.Proxy.BasicUser
 	proxyPassword := readconfig.Config.Proxy.BasicPass
 	proxyAuth := proxyUsername + ":" + proxyPassword
-	logging.Printf("DEBUG", "doBasicProxyAuth: SessionID:%d Encoded string: %s\n", ctx.SessionNo, base64.StdEncoding.EncodeToString([]byte(proxyAuth)))
 
 	req.Header.Add("Proxy-Authorization", fmt.Sprintf("Basic %s", base64.StdEncoding.EncodeToString([]byte(proxyAuth))))
 	basicResp, err := ctx.Rt.RoundTrip(req)

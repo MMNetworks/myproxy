@@ -143,6 +143,7 @@ func exePath() (string, error) {
 	pe := p
 	if filepath.Ext(pe) == "" {
 		pe += ".exe"
+		// #nosec G703 -- operator-supplied path; trusted in this deployment
 		fi, err := os.Stat(pe)
 		if err == nil {
 			if !fi.Mode().IsDir() {
@@ -152,6 +153,7 @@ func exePath() (string, error) {
 		}
 		return "", err
 	}
+	// #nosec G703 -- operator-supplied path; trusted in this deployment
 	fi, err := os.Stat(p)
 	if err == nil {
 		if !fi.Mode().IsDir() {

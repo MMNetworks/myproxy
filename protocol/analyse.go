@@ -22,11 +22,17 @@ var (
 	upgradeRespPattern = regexp.MustCompile(`^HTTP/\d\.\d 101 .*\r\n`)
 )
 
+// GetSNI get SNI from first request packet
+func GetSNI(sessionNo int64, packet []byte) (string, error) {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), sessionNo)
+	return analyseAsTLSPacket("GetSNI", sessionNo, packet)
+}
+
 // AnalyseFirstPacket analyses the first request packet
 func AnalyseFirstPacket(SessionNo int64, packet []byte) (string, string) {
 	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), SessionNo)
 
-	name, err := analyseAsTLSPacket(SessionNo, packet)
+	name, err := analyseAsTLSPacket("", SessionNo, packet)
 	if err == nil {
 		return "TLS", "SNI name: " + name
 	}
@@ -145,7 +151,7 @@ func analyseAsHTTPPacket(SessionNo int64, packet []byte) (string, error) {
 	return "", errors.New("not a http stream")
 }
 
-func analyseAsTLSPacket(SessionNo int64, packet []byte) (string, error) {
+func analyseAsTLSPacket(logString string, SessionNo int64, packet []byte) (string, error) {
 	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), SessionNo)
 	//
 	// Using https://www.agwa.name/blog/post/parsing_tls_client_hello_with_cryptobyte
@@ -175,165 +181,168 @@ func analyseAsTLSPacket(SessionNo int64, packet []byte) (string, error) {
 	var message []byte
 	var hex string
 
+	if logString == "" {
+		logString = "analyseAsTLSPacket"
+	}
 	packetMessage := cryptobyte.String(packet)
 
 	if !packetMessage.ReadUint8(&recordType) || logging.TLSRecordType[recordType] != "handshake" {
 		if logging.TLSRecordType[recordType] != "handshake" {
-			logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Not a TLS handshake message. Record Type: %d/%s\n", SessionNo, recordType, logging.TLSRecordType[recordType])
+			logging.Printf("DEBUG", "%s: SessionID:%d Not a TLS handshake message. Record Type: %d/%s\n", logString, SessionNo, recordType, logging.TLSRecordType[recordType])
 		} else {
-			logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Not a TLS handshake message. Could not read uint8\n", SessionNo)
+			logging.Printf("DEBUG", "%s: SessionID:%d Not a TLS handshake message. Could not read uint8\n", logString, SessionNo)
 		}
 		goto END
 	}
 
 	if !packetMessage.ReadUint16(&legacyRecordVersion) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read TLS handshake legacy record version\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read TLS handshake legacy record version\n", logString, SessionNo)
 		goto END
 	}
 	hex = fmt.Sprintf("%x", legacyRecordVersion)
-	logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d TLS legacy record version: %d/%s\n", SessionNo, legacyRecordVersion, logging.TLSString[hex])
+	logging.Printf("DEBUG", "%s: SessionID:%d TLS legacy record version: %d/%s\n", logString, SessionNo, legacyRecordVersion, logging.TLSString[hex])
 
 	if !packetMessage.ReadUint16(&recordLength) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read full TLS handshake message\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read full TLS handshake message\n", logString, SessionNo)
 		goto END
 	}
-	logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d TLS handshake record length: %d\n", SessionNo, recordLength)
+	logging.Printf("DEBUG", "%s: SessionID:%d TLS handshake record length: %d\n", logString, SessionNo, recordLength)
 	if !packetMessage.ReadBytes(&message, int(recordLength)) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read full TLS handshake message\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read full TLS handshake message\n", logString, SessionNo)
 		goto END
 	}
 	handshakeMessage = cryptobyte.String(message)
 
 	if !handshakeMessage.ReadUint8(&handshakeType) || logging.TLSHandshakeType[handshakeType] != "client_hello" {
 		if logging.TLSHandshakeType[handshakeType] != "client_hello" {
-			logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Not a TLS Client message. Message Type: %d/%s\n", SessionNo, handshakeType, logging.TLSHandshakeType[handshakeType])
+			logging.Printf("DEBUG", "%s: SessionID:%d Not a TLS Client message. Message Type: %d/%s\n", logString, SessionNo, handshakeType, logging.TLSHandshakeType[handshakeType])
 		} else {
-			logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Not a TLS Client message. Could not read uint8\n", SessionNo)
+			logging.Printf("DEBUG", "%s: SessionID:%d Not a TLS Client message. Could not read uint8\n", logString, SessionNo)
 		}
 		goto END
 	}
-	logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d TLS Client message: %d/%s\n", SessionNo, handshakeType, logging.TLSHandshakeType[handshakeType])
+	logging.Printf("DEBUG", "%s: SessionID:%d TLS Client message: %d/%s\n", logString, SessionNo, handshakeType, logging.TLSHandshakeType[handshakeType])
 
 	if !handshakeMessage.ReadUint24LengthPrefixed(&clientHello) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read full Client handshake message\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read full Client handshake message\n", logString, SessionNo)
 		goto END
 	}
 
 	if !handshakeMessage.Empty() {
 		if !handshakeMessage.ReadUint8(&recordType) {
-			logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d TLS handsake record not read handshakeType\n", SessionNo)
+			logging.Printf("DEBUG", "%s: SessionID:%d TLS handsake record not read handshakeType\n", logString, SessionNo)
 			goto END
 		}
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Client handshake record with handshake type: %d/%s\n", SessionNo, recordType, logging.TLSRecordType[recordType])
+		logging.Printf("DEBUG", "%s: SessionID:%d Client handshake record with handshake type: %d/%s\n", logString, SessionNo, recordType, logging.TLSRecordType[recordType])
 	}
 
 	if !clientHello.ReadUint16(&legacyVersion) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello protocol version\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello protocol version\n", logString, SessionNo)
 		goto END
 	}
 	hex = fmt.Sprintf("%x", legacyVersion)
-	logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d TLS protocol version: %d/%s\n", SessionNo, legacyVersion, logging.TLSString[hex])
+	logging.Printf("DEBUG", "%s: SessionID:%d TLS protocol version: %d/%s\n", logString, SessionNo, legacyVersion, logging.TLSString[hex])
 
 	if !clientHello.ReadBytes(&random, 32) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello random value\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello random value\n", logString, SessionNo)
 		goto END
 	}
 
 	if !clientHello.ReadUint8LengthPrefixed((*cryptobyte.String)(&legacySessionID)) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello legacy session ID\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello legacy session ID\n", logString, SessionNo)
 		goto END
 	}
 
 	if !clientHello.ReadUint16LengthPrefixed(&ciphersuitesBytes) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello cipher suite length\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello cipher suite length\n", logString, SessionNo)
 		goto END
 	}
 
 	for !ciphersuitesBytes.Empty() {
 		var ciphersuite uint16
 		if !ciphersuitesBytes.ReadUint16(&ciphersuite) {
-			logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello cipher suite\n", SessionNo)
+			logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello cipher suite\n", logString, SessionNo)
 			goto END
 
 		}
 		hex := fmt.Sprintf("%x", ciphersuite)
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Client Hello supported cipher suite: %d/%s\n", SessionNo, ciphersuite, logging.TLSCipher[hex])
+		logging.Printf("DEBUG", "%s: SessionID:%d Client Hello supported cipher suite: %d/%s\n", logString, SessionNo, ciphersuite, logging.TLSCipher[hex])
 	}
 
 	if !clientHello.ReadUint8LengthPrefixed((*cryptobyte.String)(&legacyCompressionMethods)) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello compression methods\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello compression methods\n", logString, SessionNo)
 		goto END
 	}
 
 	if !clientHello.ReadUint16LengthPrefixed(&extensionsBytes) {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello extension bytes\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello extension bytes\n", logString, SessionNo)
 		goto END
 	}
 
 	if !clientHello.Empty() {
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Client Hello record not empty as it should be\n", SessionNo)
+		logging.Printf("DEBUG", "%s: SessionID:%d Client Hello record not empty as it should be\n", logString, SessionNo)
 		goto END
 	}
 
 	for !extensionsBytes.Empty() {
 		if !extensionsBytes.ReadUint16(&extType) {
-			logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello extension type\n", SessionNo)
+			logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello extension type\n", logString, SessionNo)
 			goto END
 		}
-		logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Client Hello extension type: %d/%s\n", SessionNo, extType, logging.TLSExtensionType[extType])
+		logging.Printf("DEBUG", "%s: SessionID:%d Client Hello extension type: %d/%s\n", logString, SessionNo, extType, logging.TLSExtensionType[extType])
 		if !extensionsBytes.ReadUint16LengthPrefixed(&extData) {
-			logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello extension data\n", SessionNo)
+			logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello extension data\n", logString, SessionNo)
 			goto END
 		}
 		// SNI extension
 		switch logging.TLSExtensionType[extType] {
 		case "server_name":
 			if extData.Empty() {
-				logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Read Client Hello SNI name is empty\n", SessionNo)
+				logging.Printf("DEBUG", "%s: SessionID:%d Read Client Hello SNI name is empty\n", logString, SessionNo)
 			} else {
 				if !extData.ReadUint16LengthPrefixed(&sniBytes) {
-					logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello SNI data\n", SessionNo)
+					logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello SNI data\n", logString, SessionNo)
 					goto END
 				}
 				for !sniBytes.Empty() {
 					if !sniBytes.ReadUint8(&sniNameType) {
-						logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello SNI name type\n", SessionNo)
+						logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello SNI name type\n", logString, SessionNo)
 						goto END
 					}
-					logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Read Client Hello SNI name type: %d\n", SessionNo, sniNameType)
+					logging.Printf("DEBUG", "%s: SessionID:%d Read Client Hello SNI name type: %d\n", logString, SessionNo, sniNameType)
 					if !sniBytes.ReadUint16LengthPrefixed(&sniName) {
-						logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello SNI name\n", SessionNo)
+						logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello SNI name\n", logString, SessionNo)
 						goto END
 					}
-					logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Read Client Hello SNI name: %s\n", SessionNo, string(sniName))
+					logging.Printf("DEBUG", "%s: SessionID:%d Read Client Hello SNI name: %s\n", logString, SessionNo, string(sniName))
 				}
 
 			}
 		case "supported_versions":
 			// supported TLS Versions
 			if !extData.ReadUint8LengthPrefixed(&tlsVersionList) {
-				logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello TLS Version list\n", SessionNo)
+				logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello TLS Version list\n", logString, SessionNo)
 				goto END
 			}
 
 			for !tlsVersionList.Empty() {
 				var version uint16
 				if !tlsVersionList.ReadUint16(&version) {
-					logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello TLS Version data\n", SessionNo)
+					logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello TLS Version data\n", logString, SessionNo)
 					goto END
 				}
 				hex := fmt.Sprintf("%x", version)
-				logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Client Hello TLS Version supported: %d/%s\n", SessionNo, version, logging.TLSString[hex])
+				logging.Printf("DEBUG", "%s: SessionID:%d Client Hello TLS Version supported: %d/%s\n", logString, SessionNo, version, logging.TLSString[hex])
 			}
 		case "key_share":
 			var group uint16
 			var keyExchange cryptobyte.String
 
 			if !extData.ReadUint16(&group) || !extData.ReadUint16LengthPrefixed(&keyExchange) {
-				logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Could not read Client Hello TLS Key share data\n", SessionNo)
+				logging.Printf("DEBUG", "%s: SessionID:%d Could not read Client Hello TLS Key share data\n", logString, SessionNo)
 			} else {
 				keyExchangeBytes := []byte(keyExchange)
-				logging.Printf("DEBUG", "analyseAsTLSPacket: SessionID:%d Client Hello TLS Key group: 0x%04x Exchange: %x\n", SessionNo, group, keyExchangeBytes)
+				logging.Printf("DEBUG", "%s: SessionID:%d Client Hello TLS Key group: 0x%04x Exchange: %x\n", logString, SessionNo, group, keyExchangeBytes)
 			}
 		}
 	}

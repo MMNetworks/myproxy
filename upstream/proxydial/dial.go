@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"myproxy/http-proxy"
+	httpproxy "myproxy/http-proxy"
 	"myproxy/logging"
 	"myproxy/upstream/authenticate"
 	"net"

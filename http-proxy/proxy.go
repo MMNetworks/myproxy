@@ -136,12 +136,12 @@ func NewProxyCert(caCert, caKey []byte) (*Proxy, error) {
 
 // NetDial returns a connection
 func NetDial(ctx *Context, _, address string) (net.Conn, error) {
-	logging.Printf("TRACE", "%s: called\n", logging.GetFunctionName())
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 
-	var dnsTimeOut time.Duration = time.Duration(readconfig.Config.Connection.DNSTimeout)
-	var timeOut time.Duration = time.Duration(readconfig.Config.Connection.Timeout)
-	var keepAlive time.Duration = time.Duration(readconfig.Config.Connection.Keepalive)
-	var fallbackTime time.Duration = time.Duration(*readconfig.Config.Connection.FallbackTime)
+	dnsTimeOut := time.Duration(readconfig.Config.Connection.DNSTimeout)
+	timeOut := time.Duration(readconfig.Config.Connection.Timeout)
+	keepAlive := time.Duration(readconfig.Config.Connection.Keepalive)
+	fallbackTime := time.Duration(*readconfig.Config.Connection.FallbackTime)
 
 	start := time.Now()
 	var conn net.Conn
@@ -169,7 +169,7 @@ func NetDial(ctx *Context, _, address string) (net.Conn, error) {
 			Timeout:   timeOut * time.Second, // Set the timeout duration
 			KeepAlive: keepAlive * time.Second,
 		}
-		conn, err = newDial.Dial("tcp", address)
+		conn, err = newDial.DialContext(ctx.SessionContext, "tcp", address)
 	}
 	elapsed := time.Since(start)
 	if err != nil {
@@ -183,6 +183,7 @@ func NetDial(ctx *Context, _, address string) (net.Conn, error) {
 }
 
 func (pd *proxyDialer) queryResolvers(ctx *Context, name string) ([]string, string, error) {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	if len(pd.resolvers) == 0 {
 		logging.Printf("ERROR", "queryResolvers: SessionID:%d No resolvers configured\n", ctx.SessionNo)
 		return nil, "", errors.New("no resolvers configured")
@@ -235,6 +236,7 @@ func (pd *proxyDialer) queryResolvers(ctx *Context, name string) ([]string, stri
 }
 
 func (pd *proxyDialer) queryResolver(ctxResolvers context.Context, ctx *Context, resolver, name string) ([]string, error) {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	var ips []string
 
 	// Resolve AAAA and A records
@@ -267,6 +269,7 @@ func (pd *proxyDialer) queryResolver(ctxResolvers context.Context, ctx *Context,
 }
 
 func (pd *proxyDialer) queryRecord(ctxResolvers context.Context, ctx *Context, resolver, name string, qtype uint16) ([]string, error) {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	var network string
 	var address string
 	var client *dns.Client
@@ -467,6 +470,7 @@ func hostsFilePath() string {
 }
 
 func resolveFromHosts(ctx *Context, hostsfile string, host string) ([]string, string, error) {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	var file = hostsfile
 	if file == "" {
 		file = hostsFilePath()
@@ -518,6 +522,7 @@ func resolveFromHosts(ctx *Context, hostsfile string, host string) ([]string, st
 
 // Dial implements Dialer with provided resolvers
 func (pd *proxyDialer) Dial(ctx *Context, network, address string) (net.Conn, error) {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	var mu sync.Mutex
 	var ips []string
 	var dnsServer string
@@ -534,14 +539,18 @@ func (pd *proxyDialer) Dial(ctx *Context, network, address string) (net.Conn, er
 			Timeout:   pd.timeout,
 			KeepAlive: pd.keepAlive,
 		}
-		return newDial.Dial(network, address)
+		return newDial.DialContext(ctx.SessionContext, network, address)
 	}
 
 	start := time.Now()
 	if hostsFirst || hostsOnly {
 		ips, dnsServer, err = resolveFromHosts(ctx, readconfig.Config.Connection.HostsFile, host)
 		if err != nil || len(ips) <= 0 {
-			logging.Printf("DEBUG", "Dial: SessionID:%d Ignore hosts resolver for host %s error: %v\n", ctx.SessionNo, host, err)
+			if err != nil {
+				logging.Printf("DEBUG", "Dial: SessionID:%d Ignore hosts resolver for host %s error: %v\n", ctx.SessionNo, host, err)
+			} else {
+				logging.Printf("DEBUG", "Dial: SessionID:%d Ignore hosts resolver for host %s error: no ip\n", ctx.SessionNo, host)
+			}
 			if !hostsOnly {
 				ips, dnsServer, err = pd.queryResolvers(ctx, host)
 				if err != nil {
@@ -570,7 +579,7 @@ func (pd *proxyDialer) Dial(ctx *Context, network, address string) (net.Conn, er
 	}
 	logging.Printf("DEBUG", "Dial: SessionID:%d Resolver %s resolved host %s to ips: %v elapsed time: %v\n", ctx.SessionNo, dnsServer, host, ips, elapsed)
 
-	dctx, cancel := context.WithCancel(context.Background())
+	lctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
 	var lastErr error
@@ -627,7 +636,7 @@ func (pd *proxyDialer) Dial(ctx *Context, network, address string) (net.Conn, er
 					time.Sleep(pd.fallbackDelay)
 				}
 			}
-			conn, err := dialer.DialContext(dctx, "tcp", address)
+			conn, err := dialer.DialContext(lctx, "tcp", address)
 			if err == nil {
 				select {
 				case result <- conn:
@@ -636,7 +645,7 @@ func (pd *proxyDialer) Dial(ctx *Context, network, address string) (net.Conn, er
 					_ = conn.Close()
 				}
 			} else {
-				if dctx.Err() == context.Canceled || dctx.Err() == context.DeadlineExceeded {
+				if lctx.Err() == context.Canceled || lctx.Err() == context.DeadlineExceeded {
 					logging.Printf("DEBUG", "Dial: SessionID:%d Connecting to address %s context was canceled\n", ctx.SessionNo, address)
 				} else {
 					logging.Printf("ERROR", "Dial: SessionID:%d Error connecting to address %s error: %v\n", ctx.SessionNo, address, err)
@@ -671,6 +680,7 @@ func (pd *proxyDialer) Dial(ctx *Context, network, address string) (net.Conn, er
 
 // CleanUntrustedString removes non printable characters
 func CleanUntrustedString(ctx *Context, key string, s string) string {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	var b strings.Builder
 	var logged bool
 	for _, r := range s {
@@ -687,6 +697,7 @@ func CleanUntrustedString(ctx *Context, key string, s string) string {
 }
 
 func clientIP(ctx *Context, r *http.Request) string {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	// 1. Try Forwarded (RFC 7239)
 	if ip := fromForwarded(ctx, r); ip != "" {
 		return ip
@@ -701,6 +712,7 @@ func clientIP(ctx *Context, r *http.Request) string {
 }
 
 func fromForwarded(ctx *Context, r *http.Request) string {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	values := r.Header.Values("Forwarded")
 	if len(values) == 0 {
 		return ""
@@ -730,6 +742,7 @@ func fromForwarded(ctx *Context, r *http.Request) string {
 }
 
 func fromXFF(ctx *Context, r *http.Request) string {
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 	xff := CleanUntrustedString(ctx, "X-Forwarded-For header", r.Header.Get("X-Forwarded-For"))
 	if xff == "" {
 		return ""
@@ -749,12 +762,13 @@ func fromXFF(ctx *Context, r *http.Request) string {
 
 // ServeHTTP implements http.Handler.
 func (prx *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	logging.Printf("TRACE", "%s: called\n", logging.GetFunctionName())
+	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), prx.SessionNo)
 	ctx := &Context{Prx: prx,
-		SessionNo:      atomic.AddInt64(&prx.SessionNo, 1),
+		SessionNo:      atomic.LoadInt64(&prx.SessionNo),
 		TCPState:       &protocol.TCPStruct{},
 		WebsocketState: &protocol.WSStruct{},
 		Rt:             prx.Rt,
+		SessionContext: r.Context(),
 		Dial:           prx.Dial}
 
 	defer func() {
@@ -768,10 +782,8 @@ func (prx *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}()
 	// Set default with NetDial
 	ctx.Rt = &http.Transport{TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12},
-		DialContext: func(_ context.Context, network, addr string) (net.Conn, error) {
-			return NetDial(ctx, network, addr)
-		},
-		Dial: func(network, addr string) (net.Conn, error) {
+		DialContext: func(context context.Context, network, addr string) (net.Conn, error) {
+			ctx.SessionContext = context
 			return NetDial(ctx, network, addr)
 		},
 		ForceAttemptHTTP2:     true,
@@ -852,7 +864,7 @@ func (prx *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		//r.Header.Del("Accept-Encoding")
 		//r.Header.Del("Connection")
-		ctx.SubSessionNo++
+		ctx.SubSessionNo.Add(1)
 		b, err := ctx.doRequest(w2, r2)
 		if err != nil {
 			// logging.Printf("DEBUG", "ServeHTTP: SessionID:%d doRequest: %t Error: %v\n", ctx.SessionNo,b,err)

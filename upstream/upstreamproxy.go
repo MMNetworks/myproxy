@@ -6,10 +6,9 @@ import (
 	"crypto/rand"
 	"crypto/tls"
 	"fmt"
-	"github.com/darren/gpac"
 	"io"
 	"math/big"
-	"myproxy/http-proxy"
+	httpproxy "myproxy/http-proxy"
 	"myproxy/logging"
 	"myproxy/readconfig"
 	"myproxy/upstream/authenticate"
@@ -21,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/darren/gpac"
 )
 
 // ReadWait is the duration to wait before re-reading the PAC file (10 minutes)
@@ -236,7 +237,8 @@ func GetProxy(ctx *httpproxy.Context, URL string) (string, error) {
 
 	if readconfig.Config.PAC.Type != "" {
 		if time.Since(timeNext) >= 0 {
-			if readconfig.Config.PAC.Type == "URL" {
+			switch readconfig.Config.PAC.Type {
+			case "URL":
 				logging.Printf("DEBUG", "SetProxy: SessionID:%d Use PAC URL %s\n", ctx.SessionNo, readconfig.Config.PAC.URL)
 				var hclient http.Client
 				if readconfig.Config.PAC.Proxy != "" {
@@ -308,7 +310,7 @@ func GetProxy(ctx *httpproxy.Context, URL string) (string, error) {
 					return upstreamProxy, err
 				}
 				defer func() { _ = pResp.Body.Close() }()
-			} else if readconfig.Config.PAC.Type == "FILE" {
+			case "FILE":
 				logging.Printf("DEBUG", "SetProxy: SessionID:%d Use PAC file %s\n", ctx.SessionNo, readconfig.Config.PAC.File)
 				buf, err = os.ReadFile(readconfig.Config.PAC.File)
 				if err != nil {

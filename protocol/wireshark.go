@@ -126,8 +126,8 @@ func acceptWireshark(listener net.Listener) {
 		status.mu.Lock()
 		if status.active {
 			status.mu.Unlock()
-			<-notify
-			logging.Printf("INFO", "AcceptWireshark: SessionID:%d Connection from %s lost\n", 0, remoteAddr)
+			notifyErr := <-notify
+			logging.Printf("INFO", "AcceptWireshark: SessionID:%d Connection from %s lost: %v\n", 0, remoteAddr, notifyErr)
 			status.mu.Lock()
 			status.active = false
 		}

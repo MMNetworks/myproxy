@@ -30,31 +30,22 @@ func _systemLog(_ string, level string, format string, a ...any) (int, error) {
 	}
 	switch level {
 	case "INFO":
-		switch {
-		case
-			logLevel == "DEBUG",
-			logLevel == "INFO":
+		switch logLevel {
+		case "DEBUG", "INFO":
 			err = sysLog.Info("INFO: " + message)
 			length = len("INFO: " + message)
-		default:
 		}
 	case "DEBUG":
-		switch {
-		case
-			logLevel == "DEBUG":
+		switch logLevel {
+		case "DEBUG":
 			err = sysLog.Debug("DEBUG: " + message)
 			length = len("DEBUG: " + message)
-		default:
 		}
 	case "WARNING":
-		switch {
-		case
-			logLevel == "DEBUG",
-			logLevel == "INFO",
-			logLevel == "WARNING":
+		switch logLevel {
+		case "DEBUG", "INFO", "WARNING":
 			err = sysLog.Warning("WARNING: " + message)
 			length = len("WARNING: " + message)
-		default:
 		}
 	case "ERROR":
 		err = sysLog.Err("ERROR: " + message)

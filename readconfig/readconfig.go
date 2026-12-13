@@ -4,6 +4,7 @@ package readconfig
 import (
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"myproxy/logging"
@@ -110,6 +111,7 @@ type TLSConfig struct {
 	ServerCert     string   `yaml:"servercert"`
 	ServerKeyfile  string   `yaml:"serverkeyfile"`
 	ServerCertfile string   `yaml:"servercertfile"`
+	ServerNames    []string
 }
 
 // PAC structure
@@ -181,6 +183,20 @@ type Websocket struct {
 	Rules            []WSRule `yaml:"rules"`
 	InitialRules     []WSRule
 	RulesFile        string `yaml:"rulesfile"`
+}
+
+// PTRule structure
+type PTRule struct {
+	IPRule `yaml:",inline"`
+	Port   int `yaml:"port"`
+}
+
+// Passthrough structure
+type Passthrough struct {
+	Mu           sync.Mutex
+	Rules        []PTRule `yaml:"rules"`
+	InitialRules []PTRule
+	RulesFile    string `yaml:"rulesfile"`
 }
 
 // FTP structure
@@ -266,17 +282,18 @@ type Rewrite struct {
 
 // Schema structure
 type Schema struct {
-	PAC        PAC        `yaml:"pac"`
-	Proxy      Proxy      `yaml:"proxy"`
-	Listen     Listen     `yaml:"listen"`
-	Logging    Logging    `yaml:"logging"`
-	Connection Connection `yaml:"connection"`
-	Websocket  Websocket  ` yaml:"websocket"`
-	FTP        FTP        `yaml:"ftp"`
-	MITM       MITM       `yaml:"mitm"`
-	Wireshark  Wireshark  `yaml:"wireshark"`
-	Clamd      Clamd      `yaml:"clamd"`
-	Rewrite    Rewrite    `yaml:"rewrite"`
+	PAC         PAC         `yaml:"pac"`
+	Proxy       Proxy       `yaml:"proxy"`
+	Listen      Listen      `yaml:"listen"`
+	Logging     Logging     `yaml:"logging"`
+	Connection  Connection  `yaml:"connection"`
+	Websocket   Websocket   ` yaml:"websocket"`
+	Passthrough Passthrough `yaml:"passthrough"`
+	FTP         FTP         `yaml:"ftp"`
+	MITM        MITM        `yaml:"mitm"`
+	Wireshark   Wireshark   `yaml:"wireshark"`
+	Clamd       Clamd       `yaml:"clamd"`
+	Rewrite     Rewrite     `yaml:"rewrite"`
 }
 
 var msec bool
@@ -538,6 +555,27 @@ func readListenConfig(configOut *Schema) error {
 			return err
 		}
 		configOut.Listen.TLSConfig.ServerCertfile = certFilepath
+		// #nosec G304 -- path comes from trusted, access controlled configuration; not user-controlled input
+		certPEM, err := os.ReadFile(certFilepath)
+		if err != nil {
+			logging.Printf("ERROR", "readListenConfig: Getting file %s: %v\n", configOut.Listen.TLSConfig.ServerCertfile, err)
+			return err
+		}
+		block, _ := pem.Decode(certPEM)
+		if block == nil || block.Type != "CERTIFICATE" {
+			logging.Printf("ERROR", "readListenConfig: Certificate file %s does not contain PEM certificate: %v\n", configOut.Listen.TLSConfig.ServerCertfile, err)
+			return err
+		}
+		cert, err := x509.ParseCertificate(block.Bytes)
+		if err != nil {
+			logging.Printf("ERROR", "readListenConfig: Error parsing certificate file %s does not contain PEM certificate: %v\n", configOut.Listen.TLSConfig.ServerCertfile, err)
+			return err
+		}
+		serverNames := append([]string(nil), cert.DNSNames...)
+		if commonName := cert.Subject.CommonName; commonName != "" {
+			serverNames = append(serverNames, commonName)
+		}
+		configOut.Listen.TLSConfig.ServerNames = serverNames
 	}
 	if configOut.Listen.TLSConfig.ClientKey != "" {
 		logging.Printf("WARNING", "readListenConfig: Invalid TLS config ClientKey\n")
@@ -1032,6 +1070,54 @@ func readWebsocketConfig(watcher *fsnotify.Watcher, configOut *Schema) error {
 	return nil
 }
 
+func readPassthroughConfig(watcher *fsnotify.Watcher, configOut *Schema) error {
+
+	if configOut.Passthrough.RulesFile != "" {
+		filePath, err := filepath.Abs(configOut.Passthrough.RulesFile)
+		if err != nil {
+			logging.Printf("ERROR", "readPassthroughConfig: Getting file %s: %v\n", configOut.Passthrough.RulesFile, err)
+			return err
+		}
+		// #nosec G304 -- path comes from trusted, access controlled configuration; not user-controlled input
+		file, err := os.OpenFile(filePath, os.O_RDONLY, 0600)
+		if err != nil {
+			logging.Printf("ERROR", "readPassthroughConfig: Could not read rules file %s: %v\n", filePath, err)
+			return err
+		}
+		defer func() { _ = file.Close() }()
+
+		decoder := yaml.NewDecoder(file)
+		decoder.KnownFields(true)
+		var fileRules []PTRule
+		err = decoder.Decode(&fileRules)
+		if err != nil {
+			logging.Printf("ERROR", "readPassthroughConfig: Decoding file %s: %v\n", filePath, err)
+			return err
+		}
+
+		// Save initial rules
+		configOut.Passthrough.InitialRules = make([]PTRule, len(configOut.Passthrough.Rules))
+		// Copy contents
+		copy(configOut.Passthrough.InitialRules, configOut.Passthrough.Rules)
+
+		configOut.Passthrough.Rules = append(configOut.Passthrough.Rules, fileRules...)
+		// Watch config file
+		fileDir := filepath.Dir(filePath)
+		//err = watcher.Add(filePath)
+		//if err != nil {
+		//	logging.Printf("ERROR", "readPassthroughConfig: Watching file %s: %v\n", filePath, err)
+		//	return nil, err
+		//}
+		err = watcher.Add(fileDir)
+		if err != nil {
+			logging.Printf("ERROR", "readPassthroughConfig: Watching file %s: %v\n", fileDir, err)
+			return err
+		}
+		logging.Printf("INFO", "readPassthroughConfig: Watching file %s\n", filePath)
+	}
+	return nil
+}
+
 func readClamdConfig(configOut *Schema) error {
 	var err error
 
@@ -1171,6 +1257,12 @@ func ReadConfig(configFilename string, watcher *fsnotify.Watcher) (*Schema, erro
 		return nil, err
 	}
 
+	err = readPassthroughConfig(watcher, &configOut)
+	if err != nil {
+		printf("ERROR", "Readconfig: Failed processing Passthrough configuration: %v\n", err)
+		return nil, err
+	}
+
 	err = readClamdConfig(&configOut)
 	if err != nil {
 		printf("ERROR", "Readconfig: Failed processing Clamd configuration: %v\n", err)
@@ -1229,6 +1321,7 @@ func openWithRetry(filename string, flag int, perm os.FileMode) (*os.File, error
 func watchFiles(watcher *fsnotify.Watcher, configOut *Schema) {
 	var MITMFilePath string
 	var WebsocketFilePath string
+	var PassthroughFilePath string
 	var WiresharkFilePath string
 	var err error
 
@@ -1248,6 +1341,12 @@ func watchFiles(watcher *fsnotify.Watcher, configOut *Schema) {
 		WebsocketFilePath, err = filepath.Abs(configOut.Websocket.RulesFile)
 		if err != nil {
 			logging.Printf("ERROR", "watchFiles: Getting file %s: %v\n", configOut.Websocket.RulesFile, err)
+		}
+	}
+	if configOut.Passthrough.RulesFile != "" {
+		PassthroughFilePath, err = filepath.Abs(configOut.Passthrough.RulesFile)
+		if err != nil {
+			logging.Printf("ERROR", "watchFiles: Getting file %s: %v\n", configOut.Passthrough.RulesFile, err)
 		}
 	}
 
@@ -1381,6 +1480,50 @@ func watchFiles(watcher *fsnotify.Watcher, configOut *Schema) {
 				logging.Printf("DEBUG", "watchFiles: read %d Websocket rules from myproxy config file\n", len(configOut.Websocket.Rules))
 				configOut.Websocket.Mu.Unlock()
 				logging.Printf("INFO", "watchFiles: Deleted rules from Websocket rules file %s\n", WebsocketFilePath)
+			}
+		}
+		if filepath.Clean(event.Name) == filepath.Clean(PassthroughFilePath) || filepath.Base(event.Name) == filepath.Base(WebsocketFilePath) {
+			// Trigger reload on modification or replacement
+			// Can happen multiple times in short time based on tol used to update file
+			if event.Op&(fsnotify.Write|fsnotify.Create) != 0 {
+				logging.Printf("DEBUG", "watchFiles: Event %s on file %s\n", event.Op, event.Name)
+				file, err := openWithRetry(PassthroughFilePath, os.O_RDONLY, 0600)
+				if err != nil {
+					logging.Printf("ERROR", "watchFiles: Could not read rules file %s: %v\n", PassthroughFilePath, err)
+					continue
+				}
+
+				decoder := yaml.NewDecoder(file)
+				decoder.KnownFields(true)
+				var fileRules []PTRule
+				err = decoder.Decode(&fileRules)
+				_ = file.Close()
+				if err != nil {
+					logging.Printf("ERROR", "watchFiles: Decoding file %s: %v\n", PassthroughFilePath, err)
+					continue
+				}
+				configOut.Passthrough.Mu.Lock()
+				// Reset to Initial rules
+				configOut.Passthrough.Rules = make([]PTRule, len(configOut.Passthrough.InitialRules))
+				// Copy contents
+				copy(configOut.Passthrough.Rules, configOut.Passthrough.InitialRules)
+				logging.Printf("DEBUG", "watchFiles: read %d Passthrough rules from myproxy config file\n", len(configOut.Passthrough.Rules))
+				// Append new rules
+				configOut.Passthrough.Rules = append(configOut.Passthrough.Rules, fileRules...)
+				logging.Printf("DEBUG", "watchFiles: added %d Passthrough rules from Passthrough Rules file\n", len(configOut.Passthrough.Rules))
+				configOut.Passthrough.Mu.Unlock()
+				logging.Printf("INFO", "watchFiles: Reloaded rules from Passthrough rules file %s\n", PassthroughFilePath)
+			}
+			if event.Op&(fsnotify.Remove|fsnotify.Rename) != 0 {
+				logging.Printf("DEBUG", "watchFiles: Event %s on file %s\n", event.Op, event.Name)
+				configOut.Passthrough.Mu.Lock()
+				// Reset to Initial rules
+				configOut.Passthrough.Rules = make([]PTRule, len(configOut.Passthrough.InitialRules))
+				// Copy contents
+				copy(configOut.Passthrough.Rules, configOut.Passthrough.InitialRules)
+				logging.Printf("DEBUG", "watchFiles: read %d Passthrough rules from myproxy config file\n", len(configOut.Passthrough.Rules))
+				configOut.Passthrough.Mu.Unlock()
+				logging.Printf("INFO", "watchFiles: Deleted rules from Passthrough rules file %s\n", PassthroughFilePath)
 			}
 		}
 		if filepath.Clean(event.Name) == filepath.Clean(WiresharkFilePath) || filepath.Base(event.Name) == filepath.Base(WiresharkFilePath) {

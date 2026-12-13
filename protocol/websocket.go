@@ -40,7 +40,7 @@ func WebsocketRead(request bool, conn net.Conn, timeOut int, sessionNo int64, bu
 	var masked bool
 	var maskKey [4]byte
 	var rType string
-	var maxPayloadLength int = readconfig.Config.Websocket.MaxPayloadLength
+	maxPayloadLength := readconfig.Config.Websocket.MaxPayloadLength
 
 	localBuf := make([]byte, maxPayloadLength+14)
 

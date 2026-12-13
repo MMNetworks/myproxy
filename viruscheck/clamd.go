@@ -7,7 +7,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"github.com/dutchcoders/go-clamd"
 	"io"
 	"myproxy/logging"
 	"myproxy/readconfig"
@@ -15,6 +14,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/dutchcoders/go-clamd"
 )
 
 // ClamdStruct for secure clamd communication

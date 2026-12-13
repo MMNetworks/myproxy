@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"sync/atomic"
 
 	"github.com/secsy/goftp"
 
@@ -39,7 +40,7 @@ type Context struct {
 	SessionNo int64
 
 	// Sub session number of processing remote connection.
-	SubSessionNo int64
+	SubSessionNo atomic.Int64
 
 	// Session read timeout e.g. for Websocket connections
 	ReadTimeout int
@@ -48,6 +49,9 @@ type Context struct {
 	// RoundTripper interface to obtain remote response.
 	// changes depending on upstream proxy
 	Rt http.RoundTripper
+
+	// The Session Context is used to carry deadlines, cancellation signals, and other request-scoped values across API boundaries and between processes.
+	SessionContext context.Context
 
 	// Original Proxy Dial
 	// Dial interface to connect to remote host.
@@ -635,7 +639,7 @@ func (ctx *Context) doFtpUpstream(w http.ResponseWriter, r *http.Request) (bool,
 func (ctx *Context) doFtp(w http.ResponseWriter, r *http.Request) (bool, error) {
 	logging.Printf("TRACE", "%s: SessionID:%d called\n", logging.GetFunctionName(), ctx.SessionNo)
 
-	var timeOut time.Duration = time.Duration(readconfig.Config.Connection.Timeout)
+	timeOut := time.Duration(readconfig.Config.Connection.Timeout)
 	//	var keepAlive time.Duration = time.Duration(readconfig.Config.Connection.Keepalive)
 
 	var ftpClient *goftp.Client
@@ -1118,6 +1122,7 @@ func (ctx *Context) doConnect(w http.ResponseWriter, r *http.Request) (b bool) {
 			logging.Printf("ERROR", "doConnect: SessionID:%d Could not write to Wireshark %v\n", ctx.SessionNo, err)
 		}
 	}
+
 	switch ctx.ConnectAction {
 	case ConnectProxy:
 		conn, err := ctx.Dial(ctx, "tcp", host)
@@ -1176,11 +1181,11 @@ func (ctx *Context) doConnect(w http.ResponseWriter, r *http.Request) (b bool) {
 		}
 		src := ctx.AccessLog.ProxyIP
 		dst := ctx.AccessLog.SourceIP
-		ctx.AccessLog.DestinationIP = remoteConn.RemoteAddr().String()
 		err = protocol.WriteWireshark(ctx, false, ctx.SessionNo, src, dst, responseBytes)
 		if err != nil {
 			logging.Printf("ERROR", "doConnect: SessionID:%d Could not write to Wireshark %v\n", ctx.SessionNo, err)
 		}
+		ctx.AccessLog.DestinationIP = remoteConn.RemoteAddr().String()
 		if ctx.AccessLog.Status == "" {
 			// Proxy Dial sets status if a proxy is used
 			ctx.AccessLog.Status = "200 OK"

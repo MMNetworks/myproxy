@@ -71,7 +71,7 @@ func setTLSBreak(ctx *httpproxy.Context) {
 	}
 	tU := httpproxy.CleanUntrustedString(ctx, "URL Redacted", ctx.Req.URL.Redacted())
 	logging.Printf("INFO", "setTLSBreak: SessionID:%d TLS Break for URL %s: %s\n", ctx.SessionNo, tU, status)
-	logging.Printf("INFO", "setTLSBreak: SessionID:%d Dump: %v\n", ctx.SessionNo, ctx.TLSConfig)
+	// logging.Printf("INFO", "setTLSBreak: SessionID:%d Dump: %v\n", ctx.SessionNo, ctx.TLSConfig)
 }
 
 func normalizeIP(address string) net.IP {
@@ -163,7 +163,7 @@ func doTLSBreak(ctx *httpproxy.Context, rule readconfig.MitmRule) int {
 	matchClient, matchProxy := matchesClientOrProxy(ctx, rule.IPRule, matchConn, matchForw)
 	if matchClient || matchProxy {
 		ctx.TLSConfig = rule.TLSConf
-		logging.Printf("INFO", "doTLSBreak: SessionID:%d Dump: %v\n", ctx.SessionNo, ctx.TLSConfig)
+		//		logging.Printf("INFO", "doTLSBreak: SessionID:%d Dump: %v\n", ctx.SessionNo, ctx.TLSConfig)
 		if isNeg {
 			return -1
 		}
@@ -296,7 +296,6 @@ func setReadTimeout(ctx *httpproxy.Context) {
 	readconfig.Config.Websocket.Mu.Lock()
 	defer readconfig.Config.Websocket.Mu.Unlock()
 	for _, rule := range readconfig.Config.Websocket.Rules {
-		// IncExc string format (!|)src,(client|proxy);regex,timeout
 		incExcRex := rule.Regex
 		logging.Printf("DEBUG", "setReadTimeout: SessionID:%d Check against Rules entry: %s,%s,%s,%d\n", ctx.SessionNo, rule.IP, rule.Client, rule.Regex, rule.Timeout)
 		// Skip empty or whitespace-only rules
@@ -466,13 +465,14 @@ func runProxy(args []string) {
 	prx.OnResponse = OnResponse
 
 	prx.DoHProxyList = make(map[string]string)
+	prx.SessionNo = 0
 	//prx.DoHdial = make(map[string]string)
 	prx.DoHRt = make(map[string]http.RoundTripper)
 	for _, r := range readconfig.Config.Connection.DNSServers {
 		if strings.HasPrefix(r, "https://") {
 			// Set context and add Prx DoH variables
 			ctx := &httpproxy.Context{Prx: prx,
-				SessionNo: 0,
+				SessionNo: prx.SessionNo,
 			}
 			proxyURL, err := upstream.GetProxy(ctx, r)
 			if err != nil {
@@ -518,28 +518,14 @@ func runProxy(args []string) {
 		logging.Printf("INFO", "runProxy: Wireshark inspection not enabled\n")
 	}
 
-	logging.Printf("INFO", "runProxy: Started version: %s\n", Version)
+	logging.Printf("INFO", "runProxy: Started: %s\n", Version)
 	// Listen...
 	listen := readconfig.Config.Listen.IP + ":" + readconfig.Config.Listen.Port
-	if readconfig.Config.Listen.TLS {
-		logging.Printf("INFO", "runProxy: Enabling TLS\n")
-		logging.Printf("INFO", "runProxy: Use certificate file: %s\n", readconfig.Config.Listen.TLSConfig.ServerCertfile)
-		logging.Printf("INFO", "runProxy: Use key file: %s\n", readconfig.Config.Listen.TLSConfig.ServerKeyfile)
-		logging.Printf("INFO", "runProxy: Use CA file: %s\n", readconfig.Config.Listen.TLSConfig.CAbundle)
-		// #nosec G112 -- ReadHeaderTimeout is set immediatley below Server is called
-		server = &http.Server{
-			Addr:           listen,
-			Handler:        prx,
-			MaxHeaderBytes: 1 << 20, // 1Mb
-			TLSConfig:      readconfig.Config.Listen.TLSConf,
-		}
-	} else {
-		// #nosec G112 -- ReadHeaderTimeout is set immediatley below Server is called
-		server = &http.Server{
-			Addr:           listen,
-			Handler:        prx,
-			MaxHeaderBytes: 1 << 20, // 1Mb
-		}
+	// #nosec G112 -- ReadHeaderTimeout is set immediately below Server is called
+	server = &http.Server{
+		Addr:           listen,
+		Handler:        prx,
+		MaxHeaderBytes: 1 << 20, // 1Mb
 	}
 	if readconfig.Config.Listen.ReadHeaderTimeout > 0 {
 		server.ReadHeaderTimeout = time.Duration(readconfig.Config.Listen.ReadHeaderTimeout) * time.Second
@@ -559,11 +545,18 @@ func runProxy(args []string) {
 	}
 
 	logging.Printf("INFO", "runProxy: Listening on %s:%s\n", readconfig.Config.Listen.IP, readconfig.Config.Listen.Port)
-	if readconfig.Config.Listen.TLS {
-		err = server.ListenAndServeTLS(readconfig.Config.Listen.TLSConfig.ServerCertfile, readconfig.Config.Listen.TLSConfig.ServerKeyfile)
-	} else {
-		err = server.ListenAndServe()
+	listener, err := net.Listen("tcp", listen)
+	if err != nil {
+		logging.Printf("ERROR", "runProxy: Listen error: %v\n", err)
+		return
 	}
+	defer func() { _ = listener.Close() }()
+	routedListener, err := routingTLSListener(listener, prx)
+	if err != nil {
+		logging.Printf("ERROR", "runProxy: Configure TCP routing listener: %v\n", err)
+		return
+	}
+	err = server.Serve(routedListener)
 	//err = http.ListenAndServe(listen, prx)
 	if err != nil {
 		logging.Printf("ERROR", "runProxy: ListenAndServer error: %v\n", err)

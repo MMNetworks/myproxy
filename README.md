@@ -191,6 +191,13 @@ When using myproxy as Windows service make sure the file paths are absolute path
     - the timout is a timeout value in seconds
   - The rules file content will be appended to the rules list ( format as above )
 
+- passthrough:
+  - settings to control passthrough usage. The include/exclude list can be used to set the server port per client and URL.
+    - the IP is source IP or subnet to include for websocket use or exclude if prefixed with !
+    - the regex is a regex to match the URL against.
+    - the port is server port to be used
+  - The rules file content will be appended to the rules list ( format as above )
+
 - rewrite:
   - requestheader - Modifies request header send to server for http and https if MITM is enabled
     - regex - rewrite only for matching uri (including path for http and https with MITM)
@@ -222,6 +229,8 @@ When using myproxy as Windows service make sure the file paths are absolute path
 
 ## YAML File format
 
+The listener uses one TCP socket for HTTP and TLS traffic. When `listen.tls` is disabled, plain HTTP and TLS are accepted; when enabled, non-TLS connections are rejected. TLS with SNI matching a name in the configured listener certificate is terminated and passed to the proxy HTTP server. Other ClientHellos are converted to an HTTP `CONNECT` request and handled by the proxy's existing CONNECT path. The HTTP server itself is not configured for TLS.
+
 ```yaml
 listen:
   ip: 127.0.0.1
@@ -251,6 +260,12 @@ wireshark:
   rulesfile: "wiresharkips.txt"
   rules:
      - "127.0.0.1/32"
+passthrough:
+  rulesfile: "passthrough.yaml"
+  rules:
+   - ip:  "127.0.0.1/32"
+     regex: "server.example.com"
+     port: 8443     
 clamd:
   enable: true
   block: true
