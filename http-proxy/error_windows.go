@@ -42,7 +42,7 @@ func (e *Error) Error() string {
 	return e.ErrString
 }
 
-func isConnectionClosed(err error) bool {
+func IsConnectionClosed(err error) bool {
 	logging.Printf("TRACE", "%s: called\n", logging.GetFunctionName())
 	if err == nil {
 		return false
@@ -50,20 +50,19 @@ func isConnectionClosed(err error) bool {
 	if err == io.EOF {
 		return true
 	}
-	opErr, ok := err.(*net.OpError)
-	if ok {
-		switch {
-		case
-			errors.Is(opErr, net.ErrClosed),
-			errors.Is(opErr, io.EOF),
-			errors.Is(opErr, syscall.ECONNRESET),
-			errors.Is(opErr, syscall.EPROTOTYPE),
-			errors.Is(opErr, syscall.EPIPE),
-			errors.Is(opErr, syscall.WSAECONNABORTED):
-			return true
-		default:
-			return false
-		}
+
+	switch {
+	case
+		errors.Is(err, net.ErrClosed),
+		errors.Is(err, io.EOF),
+		errors.Is(err, syscall.ECONNRESET),
+		errors.Is(err, syscall.EPROTOTYPE),
+		errors.Is(err, syscall.EPIPE),
+		errors.Is(err, syscall.ERROR_BROKEN_PIPE),
+		errors.Is(err, syscall.WSAECONNABORTED):
+		return true
+	default:
+		return false
 	}
 
 	// Do not understand the below - maybe syscall error handling changed.

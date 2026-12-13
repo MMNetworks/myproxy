@@ -42,7 +42,7 @@ func (e *Error) Error() string {
 	return e.ErrString
 }
 
-func isConnectionClosed(err error) bool {
+func IsConnectionClosed(err error) bool {
 	logging.Printf("TRACE", "%s: called\n", logging.GetFunctionName())
 
 	if err == nil {
@@ -53,19 +53,17 @@ func isConnectionClosed(err error) bool {
 		return true
 	}
 
-	opErr, ok := err.(*net.OpError)
-	if ok {
-		switch {
-		case
-			errors.Is(opErr, net.ErrClosed),
-			errors.Is(opErr, io.EOF),
-			errors.Is(opErr, syscall.ECONNRESET),
-			errors.Is(opErr, syscall.EPROTOTYPE),
-			errors.Is(opErr, syscall.EPIPE):
-			return true
-		default:
-			return false
-		}
+	switch {
+	case
+		errors.Is(err, net.ErrClosed),
+		errors.Is(err, io.EOF),
+		errors.Is(err, syscall.ECONNRESET),
+		errors.Is(err, syscall.EPROTOTYPE),
+		errors.Is(err, io.ErrClosedPipe),
+		errors.Is(err, syscall.EPIPE):
+		return true
+	default:
+		return false
 	}
 
 	//if err == io.EOF {

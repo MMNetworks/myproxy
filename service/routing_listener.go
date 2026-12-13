@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -303,8 +302,7 @@ func (l *routingListener) bridgeConnect(bridgeConn, serverConn, conn net.Conn, c
 	}()
 
 	logRelayError := func(err error) {
-		if err != nil && !errors.Is(err, io.EOF) &&
-			!errors.Is(err, net.ErrClosed) && !errors.Is(err, io.ErrClosedPipe) {
+		if err != nil && !httpproxy.IsConnectionClosed(err) {
 			logging.Printf("ERROR", "routingListener.bridgeConnect: SessionID:%d Relay stopped: %v\n", l.sessionNo, err)
 		}
 	}

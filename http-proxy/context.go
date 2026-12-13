@@ -393,7 +393,7 @@ func (ctx *Context) doAuth(w http.ResponseWriter, r *http.Request) bool {
 	}
 	err := ServeInMemory(ctx, w, respCode, map[string][]string{"Proxy-Authenticate": {prxAuthType}},
 		[]byte(respBody))
-	if err != nil && !isConnectionClosed(err) {
+	if err != nil && !IsConnectionClosed(err) {
 		ctx.doError("Auth", ErrResponseWrite, err)
 	}
 	return true
@@ -603,7 +603,7 @@ func (ctx *Context) doFtpUpstream(w http.ResponseWriter, r *http.Request) (bool,
 	}
 
 	err = ServeResponse(ctx, w, resp)
-	if err != nil && !isConnectionClosed(err) {
+	if err != nil && !IsConnectionClosed(err) {
 		ctx.doError("Request", ErrResponseWrite, err)
 		ctx.AccessLog.Status = "500 " + err.Error()
 	} else {
@@ -1021,7 +1021,7 @@ func (ctx *Context) doFtp(w http.ResponseWriter, r *http.Request) (bool, error) 
 	}
 
 	err = ServeInMemory(ctx, w, respCode, respHeader, buf.Bytes())
-	if err != nil && !isConnectionClosed(err) {
+	if err != nil && !IsConnectionClosed(err) {
 		ctx.doError("doFtp", ErrResponseWrite, err)
 	}
 	logging.Printf("DEBUG", "doFtp: SessionID:%d Connection closed.\n", ctx.SessionNo)
@@ -1160,7 +1160,7 @@ func (ctx *Context) doConnect(w http.ResponseWriter, r *http.Request) (b bool) {
 			}
 			_ = hijConn.Close()
 			_ = remoteConn.Close()
-			if !isConnectionClosed(err) {
+			if !IsConnectionClosed(err) {
 				ctx.doError("Connect", ErrResponseWrite, err)
 				ctx.AccessLog.Status = "500 " + err.Error()
 				ctx.AccessLog.Endtime = time.Now()
@@ -1205,7 +1205,7 @@ func (ctx *Context) doConnect(w http.ResponseWriter, r *http.Request) (b bool) {
 				}
 				_ = hijConn.Close()
 				_ = remoteConn.Close()
-				if !isConnectionClosed(err) {
+				if !IsConnectionClosed(err) {
 					// ctx.doError("Connect", ErrRequestRead, err)
 					if strings.Contains(strings.ToLower(err.Error()), "virus") {
 						ctx.AccessLog.Status = "403 " + err.Error()
@@ -1355,7 +1355,7 @@ func (ctx *Context) doConnect(w http.ResponseWriter, r *http.Request) (b bool) {
 				_ = hijConn.Close()
 				_ = remoteConn.Close()
 				logging.Printf("DEBUG", "doConnect: SessionID:%d Server connection closed\n", ctx.SessionNo)
-				if !isConnectionClosed(err) {
+				if !IsConnectionClosed(err) {
 					//ctx.doError("Connect", ErrResponseWrite, err)
 					if strings.Contains(strings.ToLower(err.Error()), "virus") {
 						ctx.AccessLog.Status = "403 " + err.Error()
@@ -1544,7 +1544,7 @@ func (ctx *Context) doConnect(w http.ResponseWriter, r *http.Request) (b bool) {
 		responseBytes := []byte("HTTP/1.1 200 OK\r\n\r\n")
 		if _, err := hijConn.Write(responseBytes); err != nil {
 			_ = hijConn.Close()
-			if !isConnectionClosed(err) {
+			if !IsConnectionClosed(err) {
 				ctx.doError("Connect", ErrResponseWrite, err)
 				ctx.AccessLog.Status = "500 " + err.Error()
 			}
@@ -1566,7 +1566,7 @@ func (ctx *Context) doConnect(w http.ResponseWriter, r *http.Request) (b bool) {
 		ctx.hijTLSConn = tls.Server(hijConn, tlsConfig)
 		if err := ctx.hijTLSConn.Handshake(); err != nil {
 			_ = ctx.hijTLSConn.Close()
-			if !isConnectionClosed(err) {
+			if !IsConnectionClosed(err) {
 				ctx.doError("Connect", ErrTLSHandshake, err)
 				ctx.AccessLog.Status = "500 " + err.Error()
 			}
@@ -1626,7 +1626,7 @@ func (ctx *Context) doMitm() (w http.ResponseWriter, r *http.Request) {
 				_ = hijConn.Close()
 				_ = remoteConn.Close()
 				logging.Printf("DEBUG", "doMitm: SessionID:%d Client connection closed\n", ctx.SessionNo)
-				if !isConnectionClosed(err) {
+				if !IsConnectionClosed(err) {
 					// ctx.doError("Connect", ErrRequestRead, err)
 					if strings.Contains(strings.ToLower(err.Error()), "virus") {
 						ctx.AccessLog.Status = "403 " + err.Error()
@@ -1713,7 +1713,7 @@ func (ctx *Context) doMitm() (w http.ResponseWriter, r *http.Request) {
 				_ = hijConn.Close()
 				_ = remoteConn.Close()
 				logging.Printf("DEBUG", "doMitm: SessionID:%d Server connection closed\n", ctx.SessionNo)
-				if !isConnectionClosed(err) {
+				if !IsConnectionClosed(err) {
 					// ctx.doError("Connect", ErrResponseWrite, err)
 					if strings.Contains(strings.ToLower(err.Error()), "virus") {
 						ctx.AccessLog.Status = "403 " + err.Error()
@@ -1806,7 +1806,7 @@ func (ctx *Context) doMitm() (w http.ResponseWriter, r *http.Request) {
 		logging.Printf("DEBUG", "doMitm: SessionID:%d Read Request\n", ctx.SessionNo)
 		req, err := http.ReadRequest(ctx.hijTLSReader)
 		if err != nil {
-			if !isConnectionClosed(err) {
+			if !IsConnectionClosed(err) {
 				ctx.doError("Request", ErrRequestRead, err)
 			}
 			return
@@ -1837,7 +1837,7 @@ func (ctx *Context) doRequest(w http.ResponseWriter, r *http.Request) (bool, err
 			defer func() { _ = r.Body.Close() }()
 		}
 		err := ServeInMemory(ctx, w, 500, nil, []byte("This is a proxy server. Does not respond to non-proxy requests."))
-		if err != nil && !isConnectionClosed(err) {
+		if err != nil && !IsConnectionClosed(err) {
 			ctx.doError("Request", ErrResponseWrite, err)
 		}
 		return true, err
@@ -1874,7 +1874,7 @@ func (ctx *Context) doRequest(w http.ResponseWriter, r *http.Request) (bool, err
 			resp.Request = r
 			resp.TransferEncoding = nil
 			err = ServeResponse(ctx, w, resp)
-			if err != nil && !isConnectionClosed(err) {
+			if err != nil && !IsConnectionClosed(err) {
 				ctx.doError("Request", ErrResponseWrite, err)
 			}
 		}
@@ -1942,7 +1942,7 @@ func (ctx *Context) doRequest(w http.ResponseWriter, r *http.Request) (bool, err
 		resp.TransferEncoding = []string{"chunked"}
 	}
 	err = ServeResponse(ctx, w, resp)
-	if err != nil && !isConnectionClosed(err) {
+	if err != nil && !IsConnectionClosed(err) {
 		ctx.doError("Request", ErrResponseWrite, err)
 	}
 	logging.Printf("DEBUG", "doRequest: SessionID:%d Connection closed.\n", ctx.SessionNo)
@@ -2072,12 +2072,12 @@ func (ctx *Context) doResponse(w http.ResponseWriter, r *http.Request) error {
 	totalSize := requestLineSize + headerSize + bodySize + finalEmptyLineSize
 	ctx.AccessLog.BytesOUT = ctx.AccessLog.BytesOUT + totalSize
 	if err != nil {
-		if err != context.Canceled && !isConnectionClosed(err) {
+		if err != context.Canceled && !IsConnectionClosed(err) {
 			ctx.doError("Response", ErrRoundTrip, err)
 		}
 		ctx.AccessLog.Status = "404 " + err.Error()
 		err := ServeInMemory(ctx, w, 404, nil, nil)
-		if err != nil && !isConnectionClosed(err) {
+		if err != nil && !IsConnectionClosed(err) {
 			ctx.doError("Response", ErrResponseWrite, err)
 		}
 		logging.Printf("DEBUG", "doResponse: SessionID:%d Connection closed.\n", ctx.SessionNo)
@@ -2133,7 +2133,7 @@ func (ctx *Context) doResponse(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	err = ServeResponse(ctx, w, resp)
-	if err != nil && !isConnectionClosed(err) {
+	if err != nil && !IsConnectionClosed(err) {
 		ctx.doError("Response", ErrResponseWrite, err)
 		ctx.AccessLog.Status = "500 " + err.Error()
 	} else {
